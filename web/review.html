@@ -1,0 +1,246 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Project 26 · Process creation monitoring</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:5vh 5%;max-width:1170px;background:#f5f6f1;color:#152f34;font:17px/1.5 system-ui}header{display:flex;justify-content:space-between;border-bottom:1px solid #bacbc5;padding-bottom:15px}header,b,small{font: bold 13px monospace;letter-spacing:1px;color:#087160}h1{font-size:clamp(32px,5vw,59px);line-height:1.05;letter-spacing:-.05em;margin:35px 0 14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 18px}button{cursor:pointer;font:inherit;padding:9px 15px;border:1px solid #becdc7;border-radius:9px;background:white;color:inherit}button[aria-pressed=true],pre{background:#113538;color:#c4f9df}article{background:white;border:1px solid #d6dfdb;border-radius:15px;padding:24px}h2{margin:8px 0;font-size:25px}pre{padding:20px;border-radius:10px;overflow:auto;font:15px/1.6 monospace}summary{cursor:pointer;font-weight:600;padding:12px 0}details{border-bottom:1px solid #cadbd6}.notes{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:22px;color:#496467;font-size:14px}strong{color:#087160}
+</style><header><span>BMSIT&amp;M / OPERATING SYSTEMS</span><span>PROJECT 26</span></header>
+<h1>Process creation monitoring</h1>How can we prove that Linux recorded the same child process our C program created?
+<nav></nav>
+<article data-title="1 · Build"><b>MODULE DESIGN</b><h2>Listen for two scheduler events</h2>
+<p>When we load the module, it attaches a function to each event. Linux calls these functions when a task is created or exits.</p>
+<pre>make                 Build procmon26.ko and fork_demo
+insmod               Register the two callbacks
+sched_process_fork   Record the creator and child PIDs
+sched_process_exit   Record the exiting leader’s PID
+rmmod                Disconnect both callbacks and wait</pre>
+The module skips ordinary threads. It observes process activity without changing how Linux schedules processes.</article>
+<article data-title="2 · Test"><b>LIVE DEMO / MAC OR LINUX</b><h2>Create a child you can identify</h2>In the extracted project directory, run
+<pre>make demo
+./fork_demo</pre>
+<p><strong>fork()</strong> creates the child. <strong>execl()</strong> runs sleep in that child, keeping the same PID. <strong>waitpid()</strong> lets the parent check how the child finished.</p>
+This demonstrates the test program. The kernel callbacks require a Linux machine with module loading enabled.</article>
+<article data-title="3 · Verify"><b>PRIOR LINUX SERVER RUN / REPORT PAGE 7</b><h2>Follow child PID 21372</h2>
+<p>These are the recorded results summarized from the report. Open page 7 for the original screenshots.</p>
+<pre>Test program      Child PID 21372
+Kernel CREATE     Child PID 21372
+Kernel EXIT       PID 21372
+Parent check      Child exit status 0
+Cleanup           Module unloaded</pre>
+<details><summary>Why match the PID instead of the name?</summary>The child can inherit the name fork_demo and exit as sleep. The PID stays the same across exec. Match both records in the same short test window because Linux can reuse PIDs.</details>
+<details><summary>Does EXIT mean every thread has stopped?</summary>For this single-threaded child, yes. In a multithreaded program the group leader may exit before other threads.</details></article>
+<article data-title="4 · Source"><b>APPENDIX A / SOURCE CODE</b><h2>Inside the project</h2><details><summary>procmon26.c</summary><pre>// SPDX-License-Identifier: GPL-2.0
+#define pr_fmt(fmt) &quot;procmon26: &quot; fmt
+
+#include &lt;linux/module.h&gt;
+#include &lt;linux/sched/signal.h&gt;
+#include &lt;linux/string.h&gt;
+#include &lt;linux/tracepoint.h&gt;
+#include &lt;trace/events/sched.h&gt;
+
+static struct tracepoint *fork_tp;
+static struct tracepoint *exit_tp;
+
+/* A task can set its own comm. Keep control characters out of the log. */
+static void read_comm(struct task_struct *task, char *name)
+{
+    char comm[TASK_COMM_LEN];
+    int i;
+
+    get_task_comm(comm, task);
+    for (i = 0; comm[i]; i++) {
+        unsigned char c = comm[i];
+
+        name[i] = (c &lt; &#x27; &#x27; || c == 127 || c == &#x27;&quot;&#x27;) ? &#x27;?&#x27; : c;
+    }
+    name[i] = &#x27;\0&#x27;;
+}
+
+static void on_fork(void *data, struct task_struct *parent,
+            struct task_struct *child)
+{
+    char parent_name[TASK_COMM_LEN], child_name[TASK_COMM_LEN];
+
+    if (!thread_group_leader(child))
+        return;
+
+    read_comm(parent-&gt;group_leader, parent_name);
+    read_comm(child, child_name);
+    pr_info(&quot;CREATE child_pid=%d parent_pid=%d parent_comm=\&quot;%s\&quot; child_comm=\&quot;%s\&quot;\n&quot;,
+        task_tgid_nr(child), task_tgid_nr(parent), parent_name, child_name);
+}
+
+static void on_exit_task(void *data, struct task_struct *task)
+{
+    char name[TASK_COMM_LEN];
+
+    /* The leader may exit while other threads are still running. */
+    if (!thread_group_leader(task))
+        return;
+
+    read_comm(task, name);
+    pr_info(&quot;EXIT pid=%d comm=\&quot;%s\&quot;\n&quot;, task_tgid_nr(task), name);
+}
+
+static void on_exit_group(void *data, struct task_struct *task, bool group_dead)
+{
+    on_exit_task(data, task);
+}
+
+/* Match the generated type checker without referencing an unexported
+ * tracepoint object. Unknown prototypes intentionally fail at compile time.
+ */
+#define EXIT_PROBE _Generic(&amp;check_trace_callback_type_sched_process_exit, \
+    void (*)(typeof(&amp;on_exit_task)): on_exit_task, \
+    void (*)(typeof(&amp;on_exit_group)): on_exit_group)
+
+static void __init find_probe(struct tracepoint *tp, void *data)
+{
+    if (!strcmp(tp-&gt;name, &quot;sched_process_fork&quot;))
+        fork_tp = tp;
+    else if (!strcmp(tp-&gt;name, &quot;sched_process_exit&quot;))
+        exit_tp = tp;
+}
+
+static int __init procmon26_init(void)
+{
+    int ret;
+
+    check_trace_callback_type_sched_process_fork(on_fork);
+    check_trace_callback_type_sched_process_exit(EXIT_PROBE);
+    for_each_kernel_tracepoint(find_probe, NULL);
+    if (!fork_tp || !exit_tp) {
+        pr_err(&quot;required scheduler tracepoint missing\n&quot;);
+        return -ENOENT;
+    }
+
+    ret = tracepoint_probe_register(fork_tp, on_fork, NULL);
+    if (ret) {
+        pr_err(&quot;fork registration failed (%d)\n&quot;, ret);
+        return ret;
+    }
+    ret = tracepoint_probe_register(exit_tp, EXIT_PROBE, NULL);
+    if (ret) {
+        tracepoint_probe_unregister(fork_tp, on_fork, NULL);
+        tracepoint_synchronize_unregister();
+        pr_err(&quot;exit registration failed (%d)\n&quot;, ret);
+        return ret;
+    }
+    pr_info(&quot;loaded\n&quot;);
+    return 0;
+}
+
+static void __exit procmon26_exit(void)
+{
+    tracepoint_probe_unregister(exit_tp, EXIT_PROBE, NULL);
+    tracepoint_probe_unregister(fork_tp, on_fork, NULL);
+    tracepoint_synchronize_unregister();
+    pr_info(&quot;unloaded\n&quot;);
+}
+
+module_init(procmon26_init);
+module_exit(procmon26_exit);
+MODULE_LICENSE(&quot;GPL&quot;);
+MODULE_DESCRIPTION(&quot;Project 26 process creation and leader exit monitor&quot;);
+</pre></details><details><summary>fork_demo.c</summary><pre>#define _POSIX_C_SOURCE 200809L
+#include &lt;errno.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+int main(void)
+{
+    pid_t child = fork();
+    int status;
+
+    if (child &lt; 0) {
+        perror(&quot;fork&quot;);
+        return 1;
+    }
+    if (child == 0) {
+        execl(&quot;/bin/sleep&quot;, &quot;sleep&quot;, &quot;1&quot;, (char *)NULL);
+        perror(&quot;exec /bin/sleep&quot;);
+        _exit(127);
+    }
+
+    printf(&quot;PARENT_PID=%ld\nCHILD_PID=%ld\n&quot;, (long)getpid(), (long)child);
+    fflush(stdout);
+    while (waitpid(child, &amp;status, 0) == -1) {
+        if (errno == EINTR)
+            continue;
+        perror(&quot;waitpid&quot;);
+        return 1;
+    }
+    if (WIFSIGNALED(status)) {
+        fprintf(stderr, &quot;Child terminated by signal %d\n&quot;, WTERMSIG(status));
+        return 1;
+    }
+    if (!WIFEXITED(status))
+        return 1;
+    printf(&quot;Child exit status = %d\n&quot;, WEXITSTATUS(status));
+    return WEXITSTATUS(status);
+}
+</pre></details><details><summary>Makefile</summary><pre>ifneq ($(KERNELRELEASE),)
+obj-m := procmon26.o
+else
+KDIR ?= /lib/modules/$(shell uname -r)/build
+
+.PHONY: all module demo clean
+all: module demo
+
+module:
+	$(MAKE) -C &quot;$(KDIR)&quot; M=&quot;$(CURDIR)&quot; modules
+
+demo: fork_demo
+
+fork_demo: fork_demo.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wpedantic -o $@ $&lt; $(LDFLAGS) $(LDLIBS)
+
+clean:
+	$(RM) fork_demo procmon26.ko procmon26.o procmon26.mod procmon26.mod.c \
+	    procmon26.mod.o procmon26.mod.o.d procmon26.o.d Module.symvers modules.order \
+	    .procmon26.*.cmd .procmon26.*.d .Module.symvers.cmd .modules.order.cmd
+endif
+</pre></details></article><article data-title="5 · Demo guide"><div class=notes># Project 26 | Process creation monitoring
+Open ProjectReview.html in a browser for the walkthrough. The C sources and build rules are reconstructed from Appendix A of the OS report.
+
+## Speaker 1 • Build and explain
+Show procmon26_init in procmon26.c. Linux exposes scheduler events called tracepoints. The module finds two by name and registers callbacks. If the second registration fails, it removes the first and waits for callbacks to finish.
+
+Show on_fork. It skips ordinary threads and logs the creating process and child IDs using task_tgid_nr. These are process IDs in the initial PID namespace. The creating process can differ from the legal parent for some clone flags. The module observes events without controlling scheduling.
+
+## Speaker 2 • Demonstrate and verify
+On macOS or Linux with make and a C compiler, run these commands in the extracted directory.
+
+    make demo
+    ./fork_demo
+
+Point out the two different PIDs. The child replaces its program with /bin/sleep for one second. The parent waits and prints the exit status. Zero means success. This part alone tests only the user program.
+
+## Full demonstration on Linux
+Use a dedicated Linux VM you administer with matching kernel headers, compiler, make, kmod and permission to load modules. Use a directory without spaces. Monitoring is system-wide and can produce many log messages. Keep the session short. If loading is disallowed, use the report evidence.
+
+Terminal 1 runs the live filter. Leave it running through unload, then press Ctrl+C.
+
+    sudo dmesg --follow-new | grep --line-buffered -F &#x27;procmon26:&#x27;
+
+Terminal 2 builds the module and test program.
+
+    uname -r
+    make
+    modinfo -F vermagic ./procmon26.ko
+
+Confirm the first word matches the kernel release. If the build or load fails, stop and review the error. After a successful load, always unload even if the test fails.
+
+    sudo insmod ./procmon26.ko
+    /bin/ls
+    ./fork_demo | tee demo.log
+    sudo rmmod procmon26
+    lsmod | grep -w &#x27;^procmon26&#x27; || echo &#x27;procmon26 absent&#x27;
+
+Match the new child PID in both events in Terminal 1. Ignore unrelated processes. The name can change from fork_demo to sleep because exec preserves the PID. EXIT records leader exit, which may precede the last thread exiting. Compare with page 7 of the report. The earlier child PID 21372 belongs to that run only.
+
+Show procmon26_exit. It unregisters both probes and waits for in-flight callbacks before module code is removed. After unloading, run make clean to remove build products.
+</div></article>
+<footer>Project review · Offline walkthrough · No live kernel connection</footer>
+<script>
+const cards=[...document.querySelectorAll('article')];
+const buttons=cards.map((card,i)=>{let btn=document.createElement('button');btn.textContent=card.dataset.title;btn.onclick=()=>{cards.forEach((c,j)=>{c.hidden=j!==i;buttons[j].setAttribute('aria-pressed',j===i)})};document.querySelector('nav').append(btn);return btn});buttons[0].click()
+</script></html>

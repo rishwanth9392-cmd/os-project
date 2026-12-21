@@ -1,0 +1,4 @@
+procmon26: CREATE child_pid=4210 parent_pid=3011 parent_comm="bash" child_comm="bash"
+procmon26: CREATE child_pid=4211 parent_pid=4210 parent_comm="fork_demo" child_comm="fork_demo"
+procmon26: EXIT pid=4211 comm="sleep"
+procmon26: EXIT pid=4210 comm="fork_demo"
