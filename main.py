@@ -129,7 +129,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "os-project-0a21.onrender.com"])
 
 
 @app.get("/api/status")
@@ -165,7 +165,8 @@ async def export(format: str = "json"):
 
 @app.websocket("/ws/events")
 async def stream(ws: WebSocket):
-    if ws.headers.get("origin") != "http://" + ws.headers["host"]:
+    host = ws.headers["host"]
+    if ws.headers.get("origin") not in {f"http://{host}", f"https://{host}"}:
         return await ws.close(code=1008)
     await ws.accept()
     while True:

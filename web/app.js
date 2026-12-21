@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id)
 let latest, shown, paused = false, view = 'Events'
 function connect(){
-  const socket = new WebSocket('ws://' + location.host + '/ws/events')
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const socket = new WebSocket(protocol + '//' + location.host + '/ws/events')
   socket.onmessage = msg => {
     latest = JSON.parse(msg.data)
     $('connection').textContent = '● Connected'
