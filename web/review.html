@@ -1,32 +1,92 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Project 26 · Process creation monitoring</title>
-<style>
-*{box-sizing:border-box}body{margin:auto;padding:5vh 5%;max-width:1170px;background:#f5f6f1;color:#152f34;font:17px/1.5 system-ui}header{display:flex;justify-content:space-between;border-bottom:1px solid #bacbc5;padding-bottom:15px}header,b,small{font: bold 13px monospace;letter-spacing:1px;color:#087160}h1{font-size:clamp(32px,5vw,59px);line-height:1.05;letter-spacing:-.05em;margin:35px 0 14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 18px}button{cursor:pointer;font:inherit;padding:9px 15px;border:1px solid #becdc7;border-radius:9px;background:white;color:inherit}button[aria-pressed=true],pre{background:#113538;color:#c4f9df}article{background:white;border:1px solid #d6dfdb;border-radius:15px;padding:24px}h2{margin:8px 0;font-size:25px}pre{padding:20px;border-radius:10px;overflow:auto;font:15px/1.6 monospace}summary{cursor:pointer;font-weight:600;padding:12px 0}details{border-bottom:1px solid #cadbd6}.notes{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:22px;color:#496467;font-size:14px}strong{color:#087160}
-</style><header><span>BMSIT&amp;M / OPERATING SYSTEMS</span><span>PROJECT 26</span></header>
-<h1>Process creation monitoring</h1>How can we prove that Linux recorded the same child process our C program created?
-<nav></nav>
-<article data-title="1 · Build"><b>MODULE DESIGN</b><h2>Listen for two scheduler events</h2>
-<p>When we load the module, it attaches a function to each event. Linux calls these functions when a task is created or exits.</p>
-<pre>make                 Build procmon26.ko and fork_demo
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Project 26 · Process creation monitoring</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="review-shell">
+    <header class="topbar glass-panel" role="banner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h4l3-7 6 14 3-7h4"/>
+          </svg>
+        </span>
+        <span>ProcMon26</span>
+      </a>
+      <div class="context-chip">
+        <span class="chip-label">BMSIT&amp;M / Operating Systems</span>
+        <span class="mode-badge is-replay">PROJECT 26</span>
+      </div>
+      <div class="topbar-actions" style="margin-left:auto">
+        <a class="hud-btn hud-btn--review" href="/">← Back to Dashboard</a>
+      </div>
+    </header>
+
+    <section class="glass-panel review-hero">
+      <div class="review-eyebrow">
+        <span class="dot is-warn" aria-hidden="true"></span>
+        OFFLINE PROJECT WALKTHROUGH • NO LIVE KERNEL CONNECTION
+      </div>
+      <h1>Process creation monitoring</h1>
+      <p>How can we prove that Linux recorded the same child process our C program created?</p>
+    </section>
+
+    <nav class="glass-panel review-nav" aria-label="Review sections"></nav>
+
+    <article class="glass-panel review-card" data-title="1 · Build">
+      <b>MODULE DESIGN</b>
+      <h2>Listen for two scheduler events</h2>
+      <p>When we load the module, it attaches a function to each event. Linux calls these functions when a task is created or exits.</p>
+      <pre>make                 Build procmon26.ko and fork_demo
 insmod               Register the two callbacks
 sched_process_fork   Record the creator and child PIDs
 sched_process_exit   Record the exiting leader’s PID
 rmmod                Disconnect both callbacks and wait</pre>
-The module skips ordinary threads. It observes process activity without changing how Linux schedules processes.</article>
-<article data-title="2 · Test"><b>LIVE DEMO / MAC OR LINUX</b><h2>Create a child you can identify</h2>In the extracted project directory, run
-<pre>make demo
+      <p>The module skips ordinary threads. It observes process activity without changing how Linux schedules processes.</p>
+    </article>
+
+    <article class="glass-panel review-card" data-title="2 · Test">
+      <b>LIVE DEMO / MAC OR LINUX</b>
+      <h2>Create a child you can identify</h2>
+      <p>In the extracted project directory, run</p>
+      <pre>make demo
 ./fork_demo</pre>
-<p><strong>fork()</strong> creates the child. <strong>execl()</strong> runs sleep in that child, keeping the same PID. <strong>waitpid()</strong> lets the parent check how the child finished.</p>
-This demonstrates the test program. The kernel callbacks require a Linux machine with module loading enabled.</article>
-<article data-title="3 · Verify"><b>PRIOR LINUX SERVER RUN / REPORT PAGE 7</b><h2>Follow child PID 21372</h2>
-<p>These are the recorded results summarized from the report. Open page 7 for the original screenshots.</p>
-<pre>Test program      Child PID 21372
+      <p><strong>fork()</strong> creates the child. <strong>execl()</strong> runs sleep in that child, keeping the same PID. <strong>waitpid()</strong> lets the parent check how the child finished.</p>
+      <p>This demonstrates the test program. The kernel callbacks require a Linux machine with module loading enabled.</p>
+    </article>
+
+    <article class="glass-panel review-card" data-title="3 · Verify">
+      <b>PRIOR LINUX SERVER RUN / REPORT PAGE 7</b>
+      <h2>Follow child PID 21372</h2>
+      <p>These are the recorded results summarized from the report. Open page 7 for the original screenshots.</p>
+      <pre>Test program      Child PID 21372
 Kernel CREATE     Child PID 21372
 Kernel EXIT       PID 21372
 Parent check      Child exit status 0
 Cleanup           Module unloaded</pre>
-<details><summary>Why match the PID instead of the name?</summary>The child can inherit the name fork_demo and exit as sleep. The PID stays the same across exec. Match both records in the same short test window because Linux can reuse PIDs.</details>
-<details><summary>Does EXIT mean every thread has stopped?</summary>For this single-threaded child, yes. In a multithreaded program the group leader may exit before other threads.</details></article>
-<article data-title="4 · Source"><b>APPENDIX A / SOURCE CODE</b><h2>Inside the project</h2><details><summary>procmon26.c</summary><pre>// SPDX-License-Identifier: GPL-2.0
+      <details>
+        <summary>Why match the PID instead of the name?</summary>
+        <p>The child can inherit the name fork_demo and exit as sleep. The PID stays the same across exec. Match both records in the same short test window because Linux can reuse PIDs.</p>
+      </details>
+      <details>
+        <summary>Does EXIT mean every thread has stopped?</summary>
+        <p>For this single-threaded child, yes. In a multithreaded program the group leader may exit before other threads.</p>
+      </details>
+    </article>
+
+    <article class="glass-panel review-card" data-title="4 · Source">
+      <b>APPENDIX A / SOURCE CODE</b>
+      <h2>Inside the project</h2>
+      <details open>
+        <summary>procmon26.c</summary>
+        <pre>// SPDX-License-Identifier: GPL-2.0
 #define pr_fmt(fmt) &quot;procmon26: &quot; fmt
 
 #include &lt;linux/module.h&gt;
@@ -139,7 +199,11 @@ module_init(procmon26_init);
 module_exit(procmon26_exit);
 MODULE_LICENSE(&quot;GPL&quot;);
 MODULE_DESCRIPTION(&quot;Project 26 process creation and leader exit monitor&quot;);
-</pre></details><details><summary>fork_demo.c</summary><pre>#define _POSIX_C_SOURCE 200809L
+</pre>
+      </details>
+      <details>
+        <summary>fork_demo.c</summary>
+        <pre>#define _POSIX_C_SOURCE 200809L
 #include &lt;errno.h&gt;
 #include &lt;stdio.h&gt;
 #include &lt;sys/wait.h&gt;
@@ -177,7 +241,11 @@ int main(void)
     printf(&quot;Child exit status = %d\n&quot;, WEXITSTATUS(status));
     return WEXITSTATUS(status);
 }
-</pre></details><details><summary>Makefile</summary><pre>ifneq ($(KERNELRELEASE),)
+</pre>
+      </details>
+      <details>
+        <summary>Makefile</summary>
+        <pre>ifneq ($(KERNELRELEASE),)
 obj-m := procmon26.o
 else
 KDIR ?= /lib/modules/$(shell uname -r)/build
@@ -198,7 +266,14 @@ clean:
 	    procmon26.mod.o procmon26.mod.o.d procmon26.o.d Module.symvers modules.order \
 	    .procmon26.*.cmd .procmon26.*.d .Module.symvers.cmd .modules.order.cmd
 endif
-</pre></details></article><article data-title="5 · Demo guide"><div class=notes># Project 26 | Process creation monitoring
+</pre>
+      </details>
+    </article>
+
+    <article class="glass-panel review-card" data-title="5 · Demo guide">
+      <b>PRESENTER WALKTHROUGH</b>
+      <h2>Two-speaker demonstration guide</h2>
+      <div class="notes"># Project 26 | Process creation monitoring
 Open ProjectReview.html in a browser for the walkthrough. The C sources and build rules are reconstructed from Appendix A of the OS report.
 
 ## Speaker 1 • Build and explain
@@ -237,10 +312,32 @@ Confirm the first word matches the kernel release. If the build or load fails, s
 
 Match the new child PID in both events in Terminal 1. Ignore unrelated processes. The name can change from fork_demo to sleep because exec preserves the PID. EXIT records leader exit, which may precede the last thread exiting. Compare with page 7 of the report. The earlier child PID 21372 belongs to that run only.
 
-Show procmon26_exit. It unregisters both probes and waits for in-flight callbacks before module code is removed. After unloading, run make clean to remove build products.
-</div></article>
-<footer>Project review · Offline walkthrough · No live kernel connection</footer>
-<script>
-const cards=[...document.querySelectorAll('article')];
-const buttons=cards.map((card,i)=>{let btn=document.createElement('button');btn.textContent=card.dataset.title;btn.onclick=()=>{cards.forEach((c,j)=>{c.hidden=j!==i;buttons[j].setAttribute('aria-pressed',j===i)})};document.querySelector('nav').append(btn);return btn});buttons[0].click()
-</script></html>
+Show procmon26_exit. It unregisters both probes and waits for in-flight callbacks before module code is removed. After unloading, run make clean to remove build products.</div>
+    </article>
+
+    <footer class="glass-pill app-footer">
+      <div><strong>Project review</strong> · Offline walkthrough · No live kernel connection</div>
+      <div><a class="hud-btn" href="/" style="height:28px;font-size:11.5px">Open live dashboard →</a></div>
+    </footer>
+  </div>
+
+  <script>
+    const cards = [...document.querySelectorAll('article.review-card')];
+    const nav = document.querySelector('nav.review-nav');
+    const buttons = cards.map((card, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = card.dataset.title;
+      btn.onclick = () => {
+        cards.forEach((c, j) => {
+          c.hidden = j !== i;
+          buttons[j].setAttribute('aria-pressed', String(j === i));
+        });
+      };
+      nav.append(btn);
+      return btn;
+    });
+    buttons[0].click();
+  </script>
+</body>
+</html>

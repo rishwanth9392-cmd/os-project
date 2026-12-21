@@ -1,38 +1,810 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ProcMon 26 • Process activity</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#0a1016;color:#eef5fa;font:15px system-ui;--mint:#62e3b6;--blue:#88adff;--line:#27323d}
-main,header{max-width:1170px;margin:auto;padding:0 4%}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{height:78px;border-bottom:1px solid var(--line)}header strong{font-size:20px;letter-spacing:-.6px}
-svg{width:34px}a,button,input,select{font:inherit;color:inherit;text-decoration:none;background:#151f29;border:1px solid #35414d;padding:8px 13px;border-radius:7px;cursor:pointer}
-input{cursor:text;max-width:100%}button:hover,a:hover,.active{color:var(--mint);border-color:var(--mint)}
-.push{margin-left:auto}small,label,#source,footer{color:#9eafbf;font-size:13px}h1{letter-spacing:-1.3px;font-size:32px;margin:30px 0 5px}
-#mode{font: bold 12px monospace;letter-spacing:1px;color:#ffd186;background:#372b1c;padding:5px 9px;border-radius:5px}
-section,article{background:#101922;border:1px solid var(--line);border-radius:13px;padding:19px}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:23px 0 14px}b{display:block;font:500 29px monospace;margin-top:10px}
-.green,#created{color:var(--mint)}.blue,#exited{color:var(--blue)}canvas{width:100%;height:104px;display:block;margin-top:14px}
-nav{margin:26px 0 13px;font-size:14px;gap:8px}.scroll{overflow:auto;max-height:440px;border:1px solid var(--line);border-radius:10px}
-table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font:14px monospace}
-td,th{padding:13px 16px;border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:#18232f;color:#b1c1cf;font:500 13px system-ui}
-tr:hover{background:#131f28}footer{margin:14px 0 40px;line-height:1.7}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:0 18px;line-height:1.8;color:#a1ebd1}
-@media(max-width:740px){.grid{grid-template-columns:1fr 1fr}header{height:auto;padding-block:15px}nav .push{margin-left:0}h1{font-size:27px}b{font-size:23px}.row{gap:7px}}
-</style>
-<header><svg viewBox="0 0 36 36" fill="none" stroke="#62e3b6" stroke-width="3"><path d="M0 19H9L14 6L21 30L26 19H36"/></svg><strong>ProcMon 26</strong><span id="mode">WAITING</span><small class="push" id="connection">Connecting…</small><a href="/review.html" target="_blank">Project review ↗</a></header>
-<main>
-<h1>Process activity</h1><div id="source">Waiting for the event source…</div>
-<div class="grid">
-<article><label>Created</label><b id="created">—</b></article>
-<article><label>Leader exits</label><b id="exited">—</b></article>
-<article><label>Unmatched creates</label><b id="unmatched">—</b></article>
-<article><label>Session time</label><b id="uptime">—</b></article>
-</div>
-<section><div class="row"><strong>Events per second</strong><small>Last 60 seconds</small><small class="push green">● Create</small><small class="blue">● Exit</small></div>
-<canvas id="chart"></canvas><div class="row"><small>60s ago</small><small class="push" id="peak"></small></div></section>
-<nav><button class="active" data-view="Events">Events</button><button data-view="Parents">Parents</button><button data-view="Logs">Logs</button>
-<input class="push" type="search" id="query" placeholder="Name, PID or PPID" aria-label="Search processes">
-<select id="filter" aria-label="Event type"><option value="">All events</option><option>CREATE</option><option>EXIT</option></select>
-<button id="pause">Pause</button><a download="procmon.csv" href="/api/export?format=csv">CSV ↓</a><a download="procmon.json" href="/api/export">JSON ↓</a></nav>
-<div class="scroll" id="output"></div>
-<footer><span id="total"></span> Exports include the latest 500 events before filtering. Times show local receipt time. An unmatched create means no leader exit was observed yet. Parent IDs on exit come from matched creates.</footer>
-</main><script src="/app.js"></script></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="ProcMon26 — Linux Kernel Process Creation and Leader Exit Monitoring Dashboard">
+  <title>ProcMon26 • Kernel Process Observability</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-frame">
+    <!-- Seamless Translucent Top Command Strip -->
+    <header class="topbar" role="banner">
+      <a class="brand" href="/" aria-label="ProcMon26 Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h4l3-7 6 14 3-7h4"/>
+          </svg>
+        </span>
+        <span>ProcMon26</span>
+      </a>
+
+      <div class="ops-chip" title="Active monitoring context">
+        <span>Kernel Ops</span>
+        <span class="chip-sub" id="ops-pids">0 PIDs</span>
+        <span id="mode" class="mode-badge is-waiting">WAITING</span>
+      </div>
+
+      <div class="topbar-search" role="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input id="top-query" type="search" placeholder="Search" aria-label="Quick search processes">
+        <select id="top-filter" aria-label="Quick event filter">
+          <option value="">All</option>
+          <option value="CREATE">CREATE</option>
+          <option value="EXIT">EXIT</option>
+        </select>
+      </div>
+
+      <div class="topbar-meters" aria-label="System status meters">
+        <div class="micro-meter">
+          <div class="micro-bar is-warn" id="meter-kernel-bar"><span style="width:100%"></span></div>
+          <div class="micro-meter-top">
+            <span id="meter-kernel-val">Pending</span>
+            <span id="meter-kernel-dot" class="dot is-warn" aria-hidden="true"></span>
+          </div>
+          <span class="micro-meter-label">Kernel source</span>
+        </div>
+
+        <div class="micro-meter">
+          <div class="micro-bar is-warn" id="meter-ws-bar"><span style="width:45%"></span></div>
+          <div class="micro-meter-top">
+            <span id="meter-ws-val">Connecting</span>
+            <span id="meter-ws-dot" class="dot is-warn" aria-hidden="true"></span>
+          </div>
+          <span class="micro-meter-label">WebSocket</span>
+        </div>
+
+        <div class="micro-meter">
+          <div class="micro-bar is-ok" id="meter-feed-bar"><span style="width:100%"></span></div>
+          <div class="micro-meter-top">
+            <span id="meter-feed-val">Auto · 1s</span>
+            <span id="meter-feed-dot" class="dot is-ok" aria-hidden="true"></span>
+          </div>
+          <span class="micro-meter-label">Auto-refresh</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="top-pause" class="hud-btn is-ok" type="button" title="Pause or resume stream" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1"/>
+            <rect x="14" y="5" width="4" height="14" rx="1"/>
+          </svg>
+          <span class="label-desktop">Pause</span>
+        </button>
+        <a class="hud-btn" download="procmon.csv" href="/api/export?format=csv" title="Export CSV">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>
+          </svg>
+          <span class="label-desktop">CSV</span>
+        </a>
+        <a class="hud-btn hud-icon-btn" href="/review.html" target="_blank" rel="noopener" title="Project 26 Review & Walkthrough" aria-label="Open Project Review">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 3.8M12 17h.01"/>
+          </svg>
+        </a>
+        <a class="hud-btn" href="/review.html" target="_blank" rel="noopener">
+          <span class="label-desktop">Review ↗</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Full-Bleed Architectural Spatial Hero -->
+    <section class="spatial-hero" aria-label="ProcMon26 live architectural topology">
+      <!-- Left Smoked-Glass Telemetry Column -->
+      <aside class="left-rail" aria-label="Process telemetry overview">
+        <!-- Card 1: Hero Semicircular Arc Gauge -->
+        <article class="glass-panel rail-card" aria-labelledby="gauge-heading">
+          <div class="card-head-top">
+            <span class="card-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/>
+              </svg>
+            </span>
+            <span class="card-chip" id="gauge-chip">0 / 0</span>
+          </div>
+
+          <h1 id="gauge-heading" class="card-title-hero">Lifecycle Balance</h1>
+
+          <div class="gauge-sub-row">
+            <div>
+              <strong>Exit-to-Create Ratio</strong>
+              <small id="gauge-sub">0 creates → 0 exits</small>
+            </div>
+            <div class="gauge-refresh">
+              <div>
+                Last update
+                <b id="last-update">—</b>
+              </div>
+            </div>
+          </div>
+
+          <div class="gauge-wrap">
+            <svg class="gauge-svg" viewBox="0 0 260 154" role="img" aria-label="Exit to create pairing ratio gauge">
+              <defs>
+                <linearGradient id="gaugeGradOk" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#31a86f"/>
+                  <stop offset="100%" stop-color="#6ae8a5"/>
+                </linearGradient>
+                <linearGradient id="gaugeGradWarn" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#c9883b"/>
+                  <stop offset="100%" stop-color="#f6cd7a"/>
+                </linearGradient>
+                <linearGradient id="gaugeGradCrit" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#a84950"/>
+                  <stop offset="100%" stop-color="#e97980"/>
+                </linearGradient>
+              </defs>
+              <path d="M 32 132 A 98 98 0 0 1 228 132" fill="none" stroke="rgba(40,36,32,0.34)" stroke-width="26"/>
+              <path id="gauge-arc" d="M 32 132 A 98 98 0 0 1 228 132" fill="none" stroke="url(#gaugeGradCrit)" stroke-width="26" stroke-dasharray="307.88" stroke-dashoffset="307.88"/>
+              <g id="gauge-ticks" stroke="rgba(255,255,255,0.22)" stroke-width="1"></g>
+              <path d="M 55 132 A 75 75 0 0 1 205 132" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1" stroke-dasharray="2 5"/>
+              <line id="gauge-needle" x1="194" y1="132" x2="244" y2="132" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.25"/>
+              <circle id="gauge-needle-dot" cx="194" cy="132" r="3" fill="#ffffff" opacity="0.25"/>
+            </svg>
+            <div class="gauge-center">
+              <div class="gauge-value" id="gauge-pct">—<span>%</span></div>
+              <div class="gauge-caption is-warn" id="gauge-caption">Waiting for events</div>
+            </div>
+          </div>
+          <div class="gauge-endpoints">
+            <span>0%</span>
+            <span>100%</span>
+          </div>
+        </article>
+
+        <!-- Card 2: Alerts / Recent Kernel Events -->
+        <article class="glass-panel rail-card" aria-labelledby="alerts-heading">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+              </svg>
+              <span id="alerts-heading">Alerts &amp; Events</span>
+            </div>
+            <span class="card-chip" id="alerts-chip">Live</span>
+          </div>
+          <div class="alerts-list" id="alerts-list">
+            <div class="alert-empty">Waiting for scheduler probe events…</div>
+          </div>
+        </article>
+
+        <!-- Card 3: 2x4 Indicators Grid (with iconic circular white dial badges) -->
+        <article class="glass-panel rail-card" aria-labelledby="indicators-heading">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+                <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+                <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+              </svg>
+              <span id="indicators-heading">Indicators</span>
+            </div>
+            <span class="card-chip" id="uptime-chip">—</span>
+          </div>
+
+          <div class="kpi-grid">
+            <!-- Row 1: Iconic White Circular Dial Badges -->
+            <button type="button" class="kpi-tile kpi-tile-btn" data-quick-filter="CREATE" title="Filter Events to CREATE">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Created</span>
+                <span class="kpi-ring" aria-hidden="true"></span>
+              </div>
+              <div class="dial-badge" id="dial-created"><span id="created">—</span></div>
+              <div class="kpi-bar"><span id="bar-created"></span></div>
+            </button>
+
+            <button type="button" class="kpi-tile kpi-tile-btn" id="tile-unmatched" title="Inspect unmatched creates">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Unmatched</span>
+                <span class="kpi-ring is-warn" id="ring-unmatched" aria-hidden="true"></span>
+              </div>
+              <div class="dial-badge" id="dial-unmatched"><span id="unmatched">—</span></div>
+              <div class="kpi-bar is-warn"><span id="bar-unmatched"></span></div>
+            </button>
+
+            <!-- Row 2 -->
+            <button type="button" class="kpi-tile kpi-tile-btn" data-quick-filter="EXIT" title="Filter Events to EXIT">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Leader exits</span>
+                <span class="kpi-ring is-crit" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="exited">—</div>
+              <div class="kpi-bar is-crit"><span id="bar-exited"></span></div>
+            </button>
+
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Tracked PIDs</span>
+                <span class="kpi-ring" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="kpi-pids">—</div>
+              <div class="kpi-bar"><span id="bar-pids"></span></div>
+            </div>
+
+            <!-- Row 3 -->
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Recent rate</span>
+                <span class="kpi-ring" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="kpi-rate">—<small>/s</small></div>
+              <div class="kpi-bar"><span id="bar-rate"></span></div>
+            </div>
+
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Peak / sec</span>
+                <span class="kpi-ring is-warn" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="kpi-peak">—<small>/s</small></div>
+              <div class="kpi-bar is-warn"><span id="bar-peak"></span></div>
+            </div>
+
+            <!-- Row 4 -->
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Buffer used</span>
+                <span class="kpi-ring" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="kpi-buffer">—<small>/500</small></div>
+              <div class="kpi-bar"><span id="bar-buffer"></span></div>
+            </div>
+
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <span class="kpi-label">Exec renames</span>
+                <span class="kpi-ring is-warn" aria-hidden="true"></span>
+              </div>
+              <div class="kpi-num" id="kpi-execs">—</div>
+              <div class="kpi-bar is-warn"><span id="bar-execs"></span></div>
+            </div>
+          </div>
+        </article>
+      </aside>
+
+      <!-- Center Open Architectural 3D Diorama Stage (NO box border!) -->
+      <div class="diorama-stage is-3d" id="stage-card">
+        <!-- Floating Honest Source & Connection Strip -->
+        <div class="stage-top-badges">
+          <div class="honest-strip glass-pill" role="status" aria-live="polite">
+            <span id="source-dot" class="dot is-warn" aria-hidden="true"></span>
+            <span id="source">Waiting for the event source…</span>
+            <span class="sep" aria-hidden="true"></span>
+            <span id="data-provenance">Awaiting backend telemetry</span>
+          </div>
+          <div class="honest-strip glass-pill">
+            <span id="connection" class="conn-label is-warn">Connecting…</span>
+            <span class="sep" aria-hidden="true"></span>
+            <span>Uptime <strong id="uptime" style="font-family:var(--font-mono)">—</strong></span>
+            <span class="sep" aria-hidden="true"></span>
+            <span id="stage-zoom-label" style="font-family:var(--font-mono)">100%</span>
+          </div>
+        </div>
+
+        <!-- Sculptural Architectural Diorama SVG Viewport -->
+        <div class="diorama-viewport" id="stage-viewport">
+          <div class="diorama-world" id="stage-world">
+            <svg class="diorama-svg" id="diorama-svg" viewBox="0 0 1060 640" role="img" aria-label="Interactive architectural Linux kernel process monitoring topology">
+              <defs>
+                <!-- Architectural floor shadows -->
+                <filter id="dropSoft" x="-35%" y="-35%" width="180%" height="180%">
+                  <feDropShadow dx="10" dy="16" stdDeviation="10" flood-color="#221b14" flood-opacity="0.34"/>
+                </filter>
+                <filter id="dropPad" x="-25%" y="-25%" width="160%" height="160%">
+                  <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#221b14" flood-opacity="0.36"/>
+                </filter>
+                <filter id="glowAmber" x="-50%" y="-50%" width="200%" height="200%">
+                  <feGaussianBlur stdDeviation="5" result="b"/>
+                  <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="glowCore" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="9" result="b"/>
+                  <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+
+                <!-- Matte ceramic / architectural stone material gradients -->
+                <linearGradient id="slabTop" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#c9c2b9"/>
+                  <stop offset="55%" stop-color="#aba399"/>
+                  <stop offset="100%" stop-color="#91887f"/>
+                </linearGradient>
+                <linearGradient id="chassisTop" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#f7f4ef"/>
+                  <stop offset="100%" stop-color="#d8d1c7"/>
+                </linearGradient>
+                <linearGradient id="chassisSide" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#bdb5ab"/>
+                  <stop offset="100%" stop-color="#8b837a"/>
+                </linearGradient>
+                <linearGradient id="chassisDark" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#6b6661"/>
+                  <stop offset="100%" stop-color="#3c3834"/>
+                </linearGradient>
+                <linearGradient id="dishGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+                  <stop offset="0%" stop-color="#fdfbf7"/>
+                  <stop offset="60%" stop-color="#dad3c9"/>
+                  <stop offset="100%" stop-color="#9c938a"/>
+                </linearGradient>
+                <linearGradient id="cableGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#f9d88e"/>
+                  <stop offset="65%" stop-color="#c9a55b"/>
+                  <stop offset="100%" stop-color="rgba(201,165,91,0.12)"/>
+                </linearGradient>
+                <linearGradient id="towerCoral" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#f29b9f"/>
+                  <stop offset="100%" stop-color="#b94f57"/>
+                </linearGradient>
+                <linearGradient id="towerOk" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#8df5bf"/>
+                  <stop offset="100%" stop-color="#2c8f5d"/>
+                </linearGradient>
+                <linearGradient id="towerWarn" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#fde09b"/>
+                  <stop offset="100%" stop-color="#c28533"/>
+                </linearGradient>
+                <radialGradient id="coreHalo" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#f2be5c" stop-opacity="0.55"/>
+                  <stop offset="100%" stop-color="#f2be5c" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+
+              <!-- ======= FIBER / SIGNAL TRACE CONNECTIONS (glowing amber paths!) ======= -->
+              <g id="diorama-links">
+                <!-- Source Dish -> Hub Pad -->
+                <path class="fiber-trace fiber-trace--dash" d="M 118 158 L 270 158 L 270 228 L 350 228"/>
+                <!-- Collector -> Hub Pad -->
+                <path class="fiber-trace fiber-trace--dash" d="M 118 292 L 350 292"/>
+                <!-- Receipt Clock -> Hub Pad (backup dashed path) -->
+                <path class="fiber-trace fiber-trace--backup" d="M 134 398 L 234 398 L 234 340 L 350 340"/>
+                <!-- Buffer Pool -> Hub Pad -->
+                <path class="fiber-trace fiber-trace--dash" d="M 304 494 L 304 416 L 408 416 L 408 394"/>
+                <!-- Hub Pad -> WebSocket Stream Hub -->
+                <path class="fiber-trace fiber-trace--dash" d="M 505 394 L 505 492"/>
+                <!-- Hub Pad -> Process Ops Center (top right) -->
+                <path class="fiber-trace fiber-trace--dash" d="M 655 215 L 705 215 L 705 142 L 775 142"/>
+                <!-- Hub Pad -> Parent Router (mid right) -->
+                <path class="fiber-trace fiber-trace--dash" d="M 655 280 L 820 280"/>
+                <!-- Hub Pad -> Pending Creates Bank (far right backup/amber) -->
+                <path class="fiber-trace fiber-trace--backup" d="M 655 344 L 845 344 L 845 385"/>
+                <!-- Hub Pad -> Child RRU Units (lower right) -->
+                <path class="fiber-trace fiber-trace--dash" id="link-to-children" d="M 605 394 L 605 442 L 718 442 L 718 480"/>
+                <!-- Child RRU bus junction -->
+                <path class="fiber-trace" d="M 678 518 L 760 518"/>
+                <path class="fiber-trace" d="M 718 518 L 718 545"/>
+                <path class="fiber-trace fiber-trace--backup" d="M 885 450 L 885 520 L 945 520"/>
+
+                <!-- Parallel glowing golden cables dropping from WebSocket Stream Hub to Data Explorer! -->
+                <g id="fiber-bundle">
+                  <path class="fiber-cable-thick" d="M 484 548 C 484 585, 480 610, 480 640"/>
+                  <path class="fiber-cable-thick" d="M 492 548 C 492 585, 490 610, 490 640"/>
+                  <path class="fiber-cable-thick" d="M 500 548 C 500 585, 500 610, 500 640"/>
+                  <path class="fiber-cable-thick" d="M 508 548 C 508 585, 510 610, 510 640"/>
+                  <path class="fiber-cable-thick" d="M 516 548 C 516 585, 520 610, 520 640"/>
+                  <path class="fiber-cable-thick" d="M 524 548 C 524 585, 530 610, 530 640"/>
+                </g>
+
+                <!-- Glowing white-gold Junction Boxes along paths -->
+                <g filter="url(#dropSoft)">
+                  <rect x="260" y="148" width="18" height="18" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="220" y="283" width="18" height="18" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="696" y="133" width="18" height="18" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="742" y="271" width="18" height="18" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="496" y="420" width="18" height="18" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="709" y="536" width="18" height="16" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                  <rect x="836" y="335" width="16" height="16" rx="3" fill="url(#chassisTop)" stroke="#fff" stroke-width="0.6"/>
+                </g>
+              </g>
+
+              <!-- ======= CENTRAL GLOWING-PERIMETER ARCHITECTURAL COMPOUND PAD ======= -->
+              <g id="node-core" class="mod-node" data-mod="core" tabindex="0" role="button" aria-label="Kernel Probe Core">
+                <!-- Extruded 3D side base -->
+                <rect class="diorama-3d-extrude" x="348" y="206" width="310" height="196" rx="22" fill="#7d766e" filter="url(#dropPad)"/>
+                <!-- Top matte stone slab -->
+                <rect x="348" y="196" width="310" height="196" rx="22" fill="url(#slabTop)" stroke="#ebe6de" stroke-width="1"/>
+                <!-- Glowing amber perimeter halo -->
+                <rect class="pad-perimeter" x="348" y="196" width="310" height="196" rx="22"/>
+                <!-- Inner perimeter recessed curb -->
+                <rect x="364" y="212" width="278" height="164" rx="14" fill="rgba(110,103,96,0.28)" stroke="rgba(255,255,255,0.24)" stroke-width="1"/>
+
+                <!-- Internal glowing micro traces -->
+                <path class="fiber-trace" d="M 426 250 L 502 250 L 502 292" stroke-width="1.4" opacity="0.78"/>
+                <path class="fiber-trace" d="M 596 250 L 502 250" stroke-width="1.4" opacity="0.78"/>
+                <path class="fiber-trace" d="M 436 340 L 502 340 L 502 292" stroke-width="1.4" opacity="0.78"/>
+                <path class="fiber-trace" d="M 588 338 L 502 338" stroke-width="1.4" opacity="0.78"/>
+
+                <!-- Mini sub-enclosures seated on the central pad -->
+                <!-- on_fork() cabin -->
+                <g filter="url(#dropSoft)">
+                  <rect x="382" y="232" width="46" height="32" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="382" y="226" width="46" height="30" rx="4" fill="url(#chassisTop)"/>
+                  <text x="405" y="244" text-anchor="middle" fill="#3a3530" font-size="7.5" font-family="JetBrains Mono,monospace" font-weight="600">on_fork</text>
+                </g>
+                <!-- on_exit() cabin -->
+                <g filter="url(#dropSoft)">
+                  <rect x="576" y="232" width="46" height="32" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="576" y="226" width="46" height="30" rx="4" fill="url(#chassisTop)"/>
+                  <text x="599" y="244" text-anchor="middle" fill="#3a3530" font-size="7.5" font-family="JetBrains Mono,monospace" font-weight="600">on_exit</text>
+                </g>
+                <!-- read_comm() unit -->
+                <g filter="url(#dropSoft)">
+                  <rect x="394" y="324" width="54" height="34" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="394" y="317" width="54" height="32" rx="4" fill="url(#chassisTop)"/>
+                  <text x="421" y="336" text-anchor="middle" fill="#3a3530" font-size="7.2" font-family="JetBrains Mono,monospace" font-weight="600">read_comm</text>
+                </g>
+                <!-- Monitor queue unit -->
+                <g filter="url(#dropSoft)">
+                  <rect x="572" y="324" width="46" height="30" rx="4" fill="#46423d"/>
+                  <rect x="572" y="318" width="46" height="28" rx="4" fill="#635e58"/>
+                  <text x="595" y="335" text-anchor="middle" fill="#f5f2ed" font-size="7.2" font-family="JetBrains Mono,monospace" font-weight="600">Monitor</text>
+                </g>
+
+                <!-- Sculptural Central 3D Radial Kernel Probe Tower -->
+                <g transform="translate(502, 290)">
+                  <circle r="54" fill="url(#coreHalo)" class="core-pulse" id="core-halo"/>
+                  <!-- Tower base plinth -->
+                  <polygon points="-28,18 0,34 28,18 0,2" fill="#8b837a" filter="url(#dropSoft)"/>
+                  <polygon points="-28,14 0,30 28,14 0,-2" fill="#ebe6de"/>
+                  <!-- Steel lattice ring -->
+                  <ellipse cx="0" cy="4" rx="22" ry="12" fill="none" stroke="#5b554f" stroke-width="2"/>
+                  <!-- Glowing sculptural fins (color swaps dynamically by live kernel state!) -->
+                  <g id="core-fins" filter="url(#glowAmber)">
+                    <rect x="-26" y="-26" width="8" height="28" rx="2" fill="url(#towerWarn)" transform="rotate(-14)"/>
+                    <rect x="-13" y="-34" width="9" height="34" rx="2" fill="url(#towerWarn)"/>
+                    <rect x="-4" y="-39" width="8" height="38" rx="2" fill="url(#towerWarn)"/>
+                    <rect x="5" y="-34" width="9" height="34" rx="2" fill="url(#towerWarn)"/>
+                    <rect x="18" y="-26" width="8" height="28" rx="2" fill="url(#towerWarn)" transform="rotate(14)"/>
+                  </g>
+                  <!-- Crown cap -->
+                  <ellipse cx="0" cy="-35" rx="14" ry="7" fill="#faf7f2" stroke="rgba(0,0,0,0.2)"/>
+                  <circle cx="0" cy="-35" r="4" fill="#f6cd7a" id="core-crown-led"/>
+                </g>
+              </g>
+
+              <!-- ======= 1. EVENT SOURCE DISH (Top-Left, Satellite Backhaul style) ======= -->
+              <g id="node-source" class="mod-node" data-mod="source" tabindex="0" role="button" aria-label="Event Source">
+                <g filter="url(#dropSoft)">
+                  <rect x="64" y="138" width="60" height="44" rx="6" fill="url(#chassisSide)"/>
+                  <rect x="64" y="130" width="60" height="42" rx="6" fill="url(#chassisTop)"/>
+                  <!-- Parabolic dish geometry -->
+                  <ellipse cx="94" cy="128" rx="22" ry="15" fill="#9a9188" transform="rotate(-24 94 128)"/>
+                  <ellipse cx="92" cy="125" rx="21" ry="14" fill="url(#dishGrad)" transform="rotate(-24 92 125)"/>
+                  <line x1="92" y1="125" x2="108" y2="112" stroke="#4a4540" stroke-width="2" stroke-linecap="round"/>
+                  <circle cx="108" cy="112" r="2.8" fill="#4a4540"/>
+                  <circle cx="114" cy="162" r="3" fill="#f2be5c" id="led-source"/>
+                </g>
+                <rect class="svg-tag-bg" x="34" y="190" width="122" height="32" rx="6"/>
+                <text class="svg-tag-txt" x="95" y="204" id="tag-source-title">Sample Loop</text>
+                <text class="svg-tag-sub" x="95" y="216" id="tag-source-sub">DEMO • SYNTHETIC</text>
+              </g>
+
+              <!-- ======= 2. FASTAPI COLLECTOR (Mid-Left, Microwave Link style) ======= -->
+              <g id="node-collector" class="mod-node" data-mod="collector" tabindex="0" role="button" aria-label="FastAPI Collector">
+                <g filter="url(#dropSoft)">
+                  <rect x="64" y="274" width="60" height="40" rx="6" fill="url(#chassisSide)"/>
+                  <rect x="64" y="266" width="60" height="38" rx="6" fill="url(#chassisTop)"/>
+                  <rect x="74" y="274" width="24" height="18" rx="3" fill="#4a4641"/>
+                  <line x1="78" y1="280" x2="94" y2="280" stroke="#7cf2b4" stroke-width="1.6"/>
+                  <line x1="78" y1="285" x2="90" y2="285" stroke="#f6cd7a" stroke-width="1.6"/>
+                  <circle cx="112" cy="283" r="4" fill="#4cd98e" id="led-collector"/>
+                </g>
+                <rect class="svg-tag-bg" x="34" y="322" width="122" height="30" rx="6"/>
+                <text class="svg-tag-txt" x="95" y="336">FastAPI Collector</text>
+                <text class="svg-tag-sub" x="95" y="347" id="tag-collector-sub">regex parser · /ws</text>
+              </g>
+
+              <!-- ======= 3. SESSION CLOCK MODULE (Lower-Left, GPS Module style) ======= -->
+              <g id="node-clock" class="mod-node" data-mod="clock" tabindex="0" role="button" aria-label="Session Uptime Clock">
+                <g filter="url(#dropSoft)">
+                  <rect x="92" y="384" width="44" height="32" rx="5" fill="url(#chassisSide)"/>
+                  <rect x="92" y="378" width="44" height="28" rx="5" fill="url(#chassisTop)"/>
+                  <rect x="103" y="384" width="22" height="16" rx="3" fill="#3a3632"/>
+                  <circle cx="114" cy="392" r="4.5" fill="none" stroke="#f6cd7a" stroke-width="1.5"/>
+                  <line x1="114" y1="392" x2="114" y2="388.5" stroke="#f6cd7a" stroke-width="1.2"/>
+                </g>
+                <rect class="svg-tag-bg" x="62" y="424" width="104" height="30" rx="6"/>
+                <text class="svg-tag-txt" x="114" y="438">Session Clock</text>
+                <text class="svg-tag-sub" x="114" y="449" id="tag-clock-sub">00:00:00</text>
+              </g>
+
+              <!-- ======= 4. EVENT BUFFER POOL (Bottom-Left, 4-blade BBU Pool style!) ======= -->
+              <g id="node-buffer" class="mod-node" data-mod="buffer" tabindex="0" role="button" aria-label="Event Buffer Pool">
+                <rect class="svg-tag-bg" x="234" y="442" width="140" height="26" rx="6"/>
+                <text class="svg-tag-txt" x="304" y="459" id="tag-buffer-title">Buffer Pool · 0/500</text>
+                <g filter="url(#dropSoft)">
+                  <rect x="234" y="486" width="140" height="62" rx="6" fill="url(#chassisSide)"/>
+                  <rect x="234" y="478" width="140" height="58" rx="6" fill="#ebe6de"/>
+                  <!-- 4 vertical ivory blade towers -->
+                  <rect x="242" y="486" width="26" height="44" rx="3" fill="#faf7f2" stroke="#bbb3a8"/>
+                  <rect x="275" y="486" width="26" height="44" rx="3" fill="#faf7f2" stroke="#bbb3a8"/>
+                  <rect x="308" y="486" width="26" height="44" rx="3" fill="#faf7f2" stroke="#bbb3a8"/>
+                  <rect x="341" y="486" width="26" height="44" rx="3" fill="#faf7f2" stroke="#bbb3a8"/>
+                  <!-- Dynamic fill bars -->
+                  <rect id="buf-blade-1" x="246" y="518" width="18" height="8" rx="1.5" fill="#4cd98e" opacity="0.25"/>
+                  <rect id="buf-blade-2" x="279" y="518" width="18" height="8" rx="1.5" fill="#4cd98e" opacity="0.25"/>
+                  <rect id="buf-blade-3" x="312" y="518" width="18" height="8" rx="1.5" fill="#f6cd7a" opacity="0.25"/>
+                  <rect id="buf-blade-4" x="345" y="518" width="18" height="8" rx="1.5" fill="#e06d73" opacity="0.25"/>
+                </g>
+              </g>
+
+              <!-- ======= 5. WEBSOCKET STREAM HUB (Bottom-Center, Fiber Distribution Hub!) ======= -->
+              <g id="node-hub" class="mod-node" data-mod="hub" tabindex="0" role="button" aria-label="WebSocket Stream Hub">
+                <rect class="svg-tag-bg" x="430" y="458" width="150" height="24" rx="6"/>
+                <text class="svg-tag-txt" x="505" y="474">WebSocket Stream Hub</text>
+                <g filter="url(#dropSoft)">
+                  <rect x="444" y="498" width="122" height="52" rx="6" fill="url(#chassisSide)"/>
+                  <rect x="444" y="490" width="122" height="48" rx="6" fill="url(#chassisTop)"/>
+                  <!-- Dark patch bay louvers -->
+                  <rect x="454" y="504" width="60" height="26" rx="3" fill="#3a3632"/>
+                  <rect x="460" y="510" width="8" height="14" rx="1" fill="#6b6661"/>
+                  <rect x="472" y="510" width="8" height="14" rx="1" fill="#6b6661"/>
+                  <rect x="484" y="510" width="8" height="14" rx="1" fill="#6b6661"/>
+                  <rect x="496" y="510" width="8" height="14" rx="1" fill="#6b6661"/>
+                  <!-- Live port status LEDs -->
+                  <circle cx="534" cy="510" r="3" fill="#4cd98e" id="led-ws-1"/>
+                  <circle cx="546" cy="510" r="3" fill="#f6cd7a" id="led-ws-2"/>
+                  <text x="538" y="528" text-anchor="middle" fill="#4a443e" font-size="8" font-family="JetBrains Mono,monospace" font-weight="600">/ws</text>
+                </g>
+              </g>
+
+              <!-- ======= 6. PROCESS OPS CENTER (Top-Right, Cutaway NOC Courtyard!) ======= -->
+              <g id="node-ops" class="mod-node" data-mod="ops" tabindex="0" role="button" aria-label="Process Operations Center">
+                <rect class="svg-tag-bg" x="774" y="64" width="166" height="26" rx="6"/>
+                <text class="svg-tag-txt" x="857" y="81">Process Ops Center</text>
+                <g filter="url(#dropSoft)">
+                  <!-- Cutaway architectural enclosure -->
+                  <rect x="776" y="106" width="162" height="92" rx="8" fill="#8b837a"/>
+                  <rect x="776" y="98" width="162" height="86" rx="8" fill="#ebe6de" stroke="#fff" stroke-width="0.9"/>
+                  <rect x="786" y="108" width="142" height="66" rx="5" fill="#9a9188"/>
+                  <!-- Inner mini server cubes -->
+                  <rect x="798" y="118" width="24" height="20" rx="2" fill="#44403c"/>
+                  <rect x="832" y="118" width="24" height="20" rx="2" fill="#44403c"/>
+                  <rect x="866" y="118" width="24" height="20" rx="2" fill="#44403c"/>
+                  <rect x="898" y="118" width="20" height="44" rx="2" fill="#3a3632"/>
+                  <rect x="806" y="148" width="76" height="16" rx="2" fill="#59544e"/>
+                  <text x="844" y="159" text-anchor="middle" fill="#f6f3ee" font-size="8.5" font-family="JetBrains Mono,monospace" font-weight="600" id="tag-ops-sub">0C · 0E</text>
+                </g>
+              </g>
+
+              <!-- ======= 7. PARENT ROUTER (Mid-Right, Dark Metallic Edge Router!) ======= -->
+              <g id="node-parent" class="mod-node" data-mod="parent" tabindex="0" role="button" aria-label="Latest Parent Process">
+                <rect class="svg-tag-bg" x="820" y="220" width="150" height="26" rx="6"/>
+                <text class="svg-tag-txt" x="895" y="237" id="tag-parent-title">Parent Process</text>
+                <g filter="url(#dropSoft)">
+                  <rect x="822" y="264" width="146" height="48" rx="6" fill="#2c2926"/>
+                  <rect x="822" y="256" width="146" height="44" rx="6" fill="url(#chassisDark)" stroke="rgba(255,255,255,0.22)"/>
+                  <rect x="834" y="268" width="16" height="16" rx="2" fill="#25221f"/>
+                  <rect x="854" y="268" width="16" height="16" rx="2" fill="#25221f"/>
+                  <rect x="874" y="268" width="16" height="16" rx="2" fill="#25221f"/>
+                  <circle cx="944" cy="276" r="3.5" fill="#4cd98e"/>
+                  <text x="895" y="294" text-anchor="middle" fill="#f5efe7" font-size="8.5" font-family="JetBrains Mono,monospace" id="tag-parent-sub">awaiting fork</text>
+                </g>
+              </g>
+
+              <!-- ======= 8. PENDING CREATES BANK (Far-Right, 48V Battery Bank style!) ======= -->
+              <g id="node-pending" class="mod-node" data-mod="pending" tabindex="0" role="button" aria-label="Pending Unmatched Creates">
+                <rect class="svg-tag-bg" x="878" y="346" width="142" height="26" rx="6"/>
+                <text class="svg-tag-txt" x="949" y="363" id="tag-pending-title">Pending · 0</text>
+                <g filter="url(#dropSoft)">
+                  <rect x="878" y="390" width="142" height="60" rx="6" fill="url(#chassisSide)"/>
+                  <rect x="878" y="382" width="142" height="56" rx="6" fill="#ece7e0"/>
+                  <rect x="888" y="390" width="34" height="40" rx="3" fill="#46423d"/>
+                  <rect x="932" y="390" width="34" height="40" rx="3" fill="#46423d"/>
+                  <rect x="976" y="390" width="34" height="40" rx="3" fill="#46423d"/>
+                  <rect x="896" y="396" width="18" height="28" rx="1.5" fill="#68625b" id="pend-cell-1"/>
+                  <rect x="940" y="396" width="18" height="28" rx="1.5" fill="#68625b" id="pend-cell-2"/>
+                  <rect x="984" y="396" width="18" height="28" rx="1.5" fill="#68625b" id="pend-cell-3"/>
+                </g>
+              </g>
+
+              <!-- ======= 9. CHILD PROCESS UNITS (Lower-Right, 3 upright RRU Units!) ======= -->
+              <g id="node-children">
+                <rect class="svg-tag-bg" x="646" y="438" width="144" height="24" rx="6"/>
+                <text class="svg-tag-txt" x="718" y="454">Child Process Units</text>
+
+                <!-- Unit 1 -->
+                <g class="mod-node" id="child-slot-0" data-slot="0" tabindex="0" role="button" aria-label="Child slot 1" filter="url(#dropSoft)">
+                  <rect x="648" y="484" width="38" height="42" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="648" y="476" width="38" height="38" rx="4" fill="#f3efe9" stroke="#fff" stroke-width="0.6"/>
+                  <circle cx="667" cy="488" r="3" fill="#8b837a" id="child-led-0"/>
+                  <text x="667" y="504" text-anchor="middle" fill="#2c2824" font-size="7.5" font-family="JetBrains Mono,monospace" font-weight="600" id="child-pid-0">—</text>
+                </g>
+
+                <!-- Unit 2 -->
+                <g class="mod-node" id="child-slot-1" data-slot="1" tabindex="0" role="button" aria-label="Child slot 2" filter="url(#dropSoft)">
+                  <rect x="699" y="484" width="38" height="42" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="699" y="476" width="38" height="38" rx="4" fill="#f3efe9" stroke="#fff" stroke-width="0.6"/>
+                  <circle cx="718" cy="488" r="3" fill="#8b837a" id="child-led-1"/>
+                  <text x="718" y="504" text-anchor="middle" fill="#2c2824" font-size="7.5" font-family="JetBrains Mono,monospace" font-weight="600" id="child-pid-1">—</text>
+                </g>
+
+                <!-- Unit 3 -->
+                <g class="mod-node" id="child-slot-2" data-slot="2" tabindex="0" role="button" aria-label="Child slot 3" filter="url(#dropSoft)">
+                  <rect x="750" y="484" width="38" height="42" rx="4" fill="url(#chassisSide)"/>
+                  <rect x="750" y="476" width="38" height="38" rx="4" fill="#f3efe9" stroke="#fff" stroke-width="0.6"/>
+                  <circle cx="769" cy="488" r="3" fill="#8b837a" id="child-led-2"/>
+                  <text x="769" y="504" text-anchor="middle" fill="#2c2824" font-size="7.5" font-family="JetBrains Mono,monospace" font-weight="600" id="child-pid-2">—</text>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Exact Floating Dark Frosted Inspector Callout (matches "Sector C1 Antenna") -->
+          <div class="inspector-card" id="inspector" role="dialog" aria-label="Selected process details" hidden>
+            <div class="inspector-top">
+              <span class="insp-icon-tile" id="insp-icon-tile" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>
+                </svg>
+              </span>
+              <span id="insp-badge" class="status-pill status-pill--exit">CREATE</span>
+              <button type="button" class="inspector-close" id="insp-close" aria-label="Close inspector">×</button>
+            </div>
+            <div class="inspector-title-row">
+              <h3 class="inspector-title" id="insp-title">Kernel Core</h3>
+              <svg class="inspector-spark" id="insp-spark" viewBox="0 0 68 22" aria-hidden="true"></svg>
+            </div>
+            <div class="inspector-bar">
+              <div class="inspector-track"><span id="insp-bar-fill" style="width:60%"></span></div>
+              <div class="inspector-dots" id="insp-dots" aria-hidden="true"></div>
+            </div>
+            <p class="inspector-desc" id="insp-desc"></p>
+            <div class="inspector-meta" id="insp-meta"></div>
+            <pre class="inspector-raw" id="insp-raw"></pre>
+            <div class="inspector-actions">
+              <button type="button" class="btn-soft" id="insp-filter-btn">Filter PID</button>
+              <button type="button" class="btn-rose" id="insp-log-btn">View Raw Log</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Open Borderless Technical Legend -->
+        <div class="stage-bottom-row">
+          <div class="stage-hint">Click any diorama module or child unit to inspect • Scroll down for live Events, Parents &amp; Logs</div>
+          <div class="open-legend" aria-label="Topology legend">
+            <div>
+              <div class="legend-col-title">Connection Type</div>
+              <div class="legend-line-row"><span class="leg-stroke"></span>Primary event path</div>
+              <div class="legend-line-row"><span class="leg-stroke leg-stroke--dash"></span>Metadata / pending</div>
+              <div class="legend-line-row"><span class="leg-stroke leg-stroke--ok"></span>Active create</div>
+              <div class="legend-line-row"><span class="leg-stroke leg-stroke--crit"></span>Leader exit</div>
+            </div>
+            <div>
+              <div class="legend-col-title">Status Legend</div>
+              <div class="legend-line-row"><span class="dot is-ok"></span>Loaded / Created</div>
+              <div class="legend-line-row"><span class="dot is-warn"></span>Demo / Replay / Exec</div>
+              <div class="legend-line-row"><span class="dot is-crit"></span>Exited / Offline</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Floating Vertical Tool Dock (EXACT 2D/3D + vertical icons) -->
+      <nav class="right-dock" aria-label="Canvas controls">
+        <div class="dock-group">
+          <button type="button" class="dock-btn" id="btn-2d" title="Flat 2D architectural view" aria-pressed="false">2D</button>
+          <button type="button" class="dock-btn is-active" id="btn-3d" title="Elevated 3D diorama view" aria-pressed="true">3D</button>
+        </div>
+
+        <div class="dock-group">
+          <button type="button" class="dock-btn" id="btn-jump-explorer" title="Jump to Events, Parents & Logs table">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/>
+            </svg>
+          </button>
+          <button type="button" class="dock-btn" id="btn-fit" title="Reset zoom and pan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+            </svg>
+          </button>
+          <button type="button" class="dock-btn" id="btn-fullscreen" title="Toggle fullscreen stage">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>
+          </button>
+          <div class="dock-sep" aria-hidden="true"></div>
+          <button type="button" class="dock-btn" id="btn-zoom-out" title="Zoom out">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M5 12h14"/>
+            </svg>
+          </button>
+          <button type="button" class="dock-btn" id="btn-zoom-in" title="Zoom in">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+          </button>
+        </div>
+      </nav>
+    </section>
+
+    <!-- Seamless Below-Stage Observability Deck (fed by the golden fiber cable bundle!) -->
+    <main class="observability-deck" id="observability-deck">
+      <div class="fiber-bridge" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+
+      <!-- 60-Second Events Per Second Activity Card -->
+      <section class="glass-panel chart-card" aria-labelledby="chart-heading">
+        <div class="chart-header">
+          <div>
+            <h2 id="chart-heading">Events per second</h2>
+            <p>Rolling 60-second window • hover bars to inspect exact CREATE and EXIT counts</p>
+          </div>
+          <div class="chart-legend">
+            <span><i class="dot is-ok" aria-hidden="true"></i> CREATE</span>
+            <span><i class="dot is-crit" aria-hidden="true"></i> EXIT</span>
+          </div>
+        </div>
+        <div class="chart-stage">
+          <canvas id="chart" aria-label="Events per second bar chart"></canvas>
+          <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+        </div>
+        <div class="chart-foot">
+          <span>60s ago</span>
+          <span id="peak">Peak per series 0 / s · retained events</span>
+          <span>Now</span>
+        </div>
+      </section>
+
+      <!-- Unified Data Explorer: Events | Parents | Logs -->
+      <section class="glass-panel explorer-card" id="explorer-card" aria-label="Process events, parent relationships, and raw kernel logs">
+        <div class="explorer-bar">
+          <div class="segmented-tabs" role="tablist" aria-label="Monitoring views">
+            <button type="button" role="tab" class="tab-btn active" data-view="Events" aria-selected="true">
+              Events <span class="tab-count" id="count-events">0</span>
+            </button>
+            <button type="button" role="tab" class="tab-btn" data-view="Parents" aria-selected="false">
+              Parents <span class="tab-count" id="count-parents">0</span>
+            </button>
+            <button type="button" role="tab" class="tab-btn" data-view="Logs" aria-selected="false">
+              Logs <span class="tab-count" id="count-logs">0</span>
+            </button>
+          </div>
+
+          <div class="explorer-controls">
+            <input class="ctrl-input" type="search" id="query" placeholder="Name, PID or PPID" aria-label="Search processes">
+            <select class="ctrl-select" id="filter" aria-label="Event type">
+              <option value="">All events</option>
+              <option value="CREATE">CREATE</option>
+              <option value="EXIT">EXIT</option>
+            </select>
+            <button type="button" class="hud-btn" id="pause" aria-pressed="false">Pause</button>
+            <a class="hud-btn" download="procmon.csv" href="/api/export?format=csv">CSV ↓</a>
+            <a class="hud-btn" download="procmon.json" href="/api/export">JSON ↓</a>
+          </div>
+        </div>
+
+        <div class="scroll" id="output" role="region" aria-live="polite" aria-label="Monitoring records">
+          <div class="empty-state">
+            <strong>Connecting to event stream…</strong>
+            <p>Once WebSocket snapshots arrive, process events will populate here.</p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="glass-pill app-footer">
+        <div>
+          <strong id="total">0 matching events.</strong>
+          Exports include the latest 500 events before filtering. Times show local receipt time; raw kernel timestamps are preserved in Logs.
+        </div>
+        <div>
+          An unmatched create means no leader exit was observed yet. Parent IDs on exit come from matched creates (best-effort PID pairing).
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
