@@ -1,4 +1,4 @@
-/* ProcMon26 Frontend Controller — Reference-Faithful Architectural Diorama Edition
+/* KernelPulse Frontend Controller — Reference-Faithful Architectural Diorama Edition
  * Preserves existing WebSocket (ws/wss), REST API contracts, and honest telemetry.
  * Zero innerHTML injection with dynamic data • Zero fabricated numbers or logs.
  */
